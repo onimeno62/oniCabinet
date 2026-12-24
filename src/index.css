@@ -1,0 +1,180 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #f4f3ef;
+  --bg-surface: #ffffff;
+  --bg-panel: #eae8e2;
+  --bg-hover: #e3e0d8;
+  --bg-input: #faf9f6;
+  --border-subtle: #d8d5cd;
+  --border-strong: #bdb9ae;
+  --text-primary: #1e1d1a;
+  --text-secondary: #59564e;
+  --text-muted: #767268;
+  --accent: #1e5b6b;
+  --accent-hover: #174956;
+  --accent-soft: #e4eef0;
+  --accent-text: #ffffff;
+  --status-error: #b4362a;
+  --status-error-bg: #f8e9e7;
+  --status-warning: #9a5f0f;
+  --status-warning-bg: #f7efe0;
+  --status-success: #226640;
+  --status-success-bg: #e5f2ea;
+  --grid-minor: rgba(30, 29, 26, 0.055);
+  --grid-major: rgba(30, 29, 26, 0.12);
+}
+
+.dark {
+  --bg-canvas: #141413;
+  --bg-surface: #1c1c1a;
+  --bg-panel: #232320;
+  --bg-hover: #2c2c28;
+  --bg-input: #171715;
+  --border-subtle: #32322e;
+  --border-strong: #464640;
+  --text-primary: #eceae4;
+  --text-secondary: #b5b1a6;
+  --text-muted: #8a867c;
+  --accent: #52adc0;
+  --accent-hover: #67bccd;
+  --accent-soft: #1d3237;
+  --accent-text: #0f1618;
+  --status-error: #e87266;
+  --status-error-bg: #351d1a;
+  --status-warning: #e5a94c;
+  --status-warning-bg: #322614;
+  --status-success: #58b884;
+  --status-success-bg: #182c21;
+  --grid-minor: rgba(236, 234, 228, 0.05);
+  --grid-major: rgba(236, 234, 228, 0.12);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Vazirmatn", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .dark body {
+    letter-spacing: 0.01em;
+  }
+
+  .font-mono-tech {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+/* Custom slim scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 3px;
+}
+
+/* Range inputs */
+input[type="range"].cad-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+  cursor: pointer;
+}
+input[type="range"].cad-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--accent);
+  border: 1px solid var(--bg-surface);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Dedicated print layout for crisp Persian PDF export */
+.print-only {
+  display: none;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    padding: 0;
+  }
+
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  table.print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+  table.print-table th,
+  table.print-table td {
+    border: 1px solid #c9c7c0;
+    padding: 5px 6px;
+    text-align: right;
+  }
+  table.print-table th {
+    background: #f1f0ec !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    font-weight: 600;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "oniCabinet",
+  "description": "ابزار وب‌محور طراحی و تولید کابینت و کمد با لیست قطعات دقیق، نقشه برش و پیش‌نمایش سه‌بعدی منطبق با عرف ساخت ایران.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
