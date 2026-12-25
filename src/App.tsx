@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { detectActiveBrandTier, ProjectSchema } from './core';
+import { detectActiveBrandTier, parseProjectImportPayload } from './core';
+import { formatCurrency } from './i18n/format';
 import { MESSAGES } from './i18n/messages';
 import { useProjectStore } from './store/useProjectStore';
 import { TopBar, type ViewMode } from './components/TopBar';
@@ -21,6 +22,7 @@ import { AutoLayoutModal } from './components/AutoLayoutModal';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { AssemblyManualModal, AssemblyManualPrintSheet } from './components/AssemblyManualModal';
 import { ThemesAndBulkModal } from './components/ThemesAndBulkModal';
+import { ProductionKanbanModal } from './components/ProductionKanbanModal';
 import type { CustomSlotUnitDef } from './core';
 
 export default function App() {
@@ -29,6 +31,7 @@ export default function App() {
 
   const [mode, setMode] = useState<ViewMode>('3d');
   const [dark, setDark] = useState(false);
+  const [presentationMode, setPresentationMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('cutlist');
   const [modal, setModal] = useState<
@@ -44,6 +47,7 @@ export default function App() {
     | 'library'
     | 'manual'
     | 'themes'
+    | 'kanban'
   >(null);
   const [editingCustomUnit, setEditingCustomUnit] = useState<CustomSlotUnitDef | null>(null);
   const [manualUnitId, setManualUnitId] = useState<string | null>(null);
@@ -103,14 +107,21 @@ export default function App() {
       }
       if (inInput) return;
 
+      if (e.key === 'Escape') {
+        if (modal) setModal(null);
+        else if (presentationMode) setPresentationMode(false);
+        else setSelection(null);
+        return;
+      }
+
+      // Never trigger mode switches or Delete/Backspace actions while a modal is open
+      if (modal || presentationMode) return;
+
       if (e.key === '1') setMode('plan');
       else if (e.key === '2') setMode('3d');
       else if (e.key === '3') setMode('elevation');
-      else if (e.key === '?') setModal((m) => (m === 'shortcuts' ? null : 'shortcuts'));
-      else if (e.key === 'Escape') {
-        if (modal) setModal(null);
-        else setSelection(null);
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selection) {
+      else if (e.key === '?') setModal('shortcuts');
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && selection) {
         if (selection.kind === 'unit') store.deleteUnit(selection.id);
         else if (selection.kind === 'wall') store.deleteWall(selection.id);
         else if (selection.kind === 'opening') store.deleteOpening(selection.id);
@@ -120,19 +131,25 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modal, selection, store, setSelection]);
+  }, [modal, presentationMode, selection, store, setSelection]);
 
   const handleImportFile = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = ProjectSchema.parse(JSON.parse(text));
-      store.loadProject(parsed as typeof project);
+      const parsed = parseProjectImportPayload(JSON.parse(text));
+      store.loadProject(parsed.project, {
+        offcuts: parsed.offcuts,
+        historySnapshots: parsed.historySnapshots,
+      });
+      if (parsed.renderSnapshots.length > 0) {
+        setSnapshots(parsed.renderSnapshots.slice(0, 4));
+      }
       setImportError(null);
     } catch {
       setImportError(
         locale === 'fa'
-          ? 'فایل پروژه نامعتبر است. لطفاً یک فایل .onicab استاندارد انتخاب کنید.'
-          : 'Invalid .onicab project file.'
+          ? 'فایل پروژه نامعتبر است. لطفاً یک فایل .onicab یا بسته کامل معتبر انتخاب کنید.'
+          : 'Invalid .onicab project or bundle file.'
       );
     }
   };
@@ -159,56 +176,93 @@ export default function App() {
         }}
       />
 
-      <TopBar
-        projectName={project.name}
-        onRenameProject={(name) => store.updateProjectMeta({ name })}
-        mode={mode}
-        onChangeMode={setMode}
-        canUndo={store.canUndo}
-        canRedo={store.canRedo}
-        onUndo={store.undo}
-        onRedo={store.redo}
-        onNewProject={() => setModal('new')}
-        onImportProject={() => importInputRef.current?.click()}
-        onOpenProfiles={() => setModal('profiles')}
-        onOpenMaterials={() => setModal('materials')}
-        onOpenThemes={() => setModal('themes')}
-        onOpenLibrary={() => setModal('library')}
-        onOpenAutoLayout={() => setModal('autoLayout')}
-        onOpenExport={() => setModal('export')}
-        onOpenShortcuts={() => setModal('shortcuts')}
-        dark={dark}
-        onToggleDark={() => setDark((d) => !d)}
-        locale={locale}
-        onToggleLocale={() => store.updateSettings({ locale: locale === 'fa' ? 'en' : 'fa' })}
-        t={t}
-      />
+      {!presentationMode && (
+        <>
+          <TopBar
+            projectName={project.name}
+            onRenameProject={(name) => store.updateProjectMeta({ name })}
+            mode={mode}
+            onChangeMode={setMode}
+            canUndo={store.canUndo}
+            canRedo={store.canRedo}
+            onUndo={store.undo}
+            onRedo={store.redo}
+            onNewProject={() => setModal('new')}
+            onImportProject={() => importInputRef.current?.click()}
+            onOpenProfiles={() => setModal('profiles')}
+            onOpenMaterials={() => setModal('materials')}
+            onOpenThemes={() => setModal('themes')}
+            onOpenKanban={() => setModal('kanban')}
+            onOpenPresentation={() => {
+              setMode('3d');
+              setPresentationMode(true);
+            }}
+            onOpenLibrary={() => setModal('library')}
+            onOpenAutoLayout={() => setModal('autoLayout')}
+            onOpenExport={() => setModal('export')}
+            onOpenShortcuts={() => setModal('shortcuts')}
+            dark={dark}
+            onToggleDark={() => setDark((d) => !d)}
+            locale={locale}
+            onToggleLocale={() => store.updateSettings({ locale: locale === 'fa' ? 'en' : 'fa' })}
+            t={t}
+          />
 
-      <RoomBar
-        rooms={project.rooms}
-        activeRoomId={store.activeRoomId}
-        reportScope={store.reportScope}
-        persianDigits={project.settings.persianDigits}
-        locale={locale}
-        onSwitchRoom={store.switchRoom}
-        onAddRoom={store.addRoom}
-        onDuplicateRoom={store.duplicateRoom}
-        onRenameRoom={store.renameRoom}
-        onDeleteRoom={store.deleteRoom}
-        onChangeReportScope={store.setReportScope}
-      />
+          <RoomBar
+            rooms={project.rooms}
+            activeRoomId={store.activeRoomId}
+            reportScope={store.reportScope}
+            persianDigits={project.settings.persianDigits}
+            locale={locale}
+            onSwitchRoom={store.switchRoom}
+            onAddRoom={store.addRoom}
+            onDuplicateRoom={store.duplicateRoom}
+            onRenameRoom={store.renameRoom}
+            onDeleteRoom={store.deleteRoom}
+            onChangeReportScope={store.setReportScope}
+          />
+        </>
+      )}
 
-      {importError && (
+      {store.storageError && (
         <div
-          className="no-print flex items-center justify-between border-b px-4 py-1.5 text-xs"
+          className="no-print flex items-center justify-between border-b px-4 py-1.5 text-xs font-medium"
           style={{
             backgroundColor: 'var(--status-error-bg)',
             borderColor: 'var(--status-error)',
             color: 'var(--status-error)',
           }}
         >
-          <span>{importError}</span>
-          <button type="button" onClick={() => setImportError(null)} className="underline">
+          <span>{store.storageError}</span>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => setModal('export')} className="underline">
+              {locale === 'fa' ? 'خروجی پشتیبان' : 'Export Backup'}
+            </button>
+            <button type="button" onClick={store.dismissStorageError} className="underline">
+              {t.close}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(importError || store.importWarning) && (
+        <div
+          className="no-print flex items-center justify-between border-b px-4 py-1.5 text-xs"
+          style={{
+            backgroundColor: importError ? 'var(--status-error-bg)' : 'var(--status-warning-bg)',
+            borderColor: importError ? 'var(--status-error)' : 'var(--status-warning)',
+            color: importError ? 'var(--status-error)' : 'var(--status-warning)',
+          }}
+        >
+          <span>{importError ?? store.importWarning}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              store.dismissImportWarning();
+            }}
+            className="underline"
+          >
             {t.close}
           </button>
         </div>
@@ -216,6 +270,7 @@ export default function App() {
 
       {/* Main workbench area: Right Sidebar | Center Viewport (>=60%) | Left Inspector */}
       <div className="no-print flex min-h-0 flex-1 overflow-hidden">
+        {!presentationMode && (
         <Sidebar
           room={room}
           templates={project.templates}
@@ -243,6 +298,7 @@ export default function App() {
           onDeleteCustomUnit={store.deleteCustomUnit}
           t={t}
         />
+        )}
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {mode === '3d' && (
@@ -253,13 +309,28 @@ export default function App() {
               mergedCountertops={derived.mergedCountertops}
               ergonomics={derived.ergonomics}
               materials={project.materials}
-              selectedUnitId={selectedUnitId}
+              selectedUnitId={presentationMode ? null : selectedUnitId}
               snapGrid={project.settings.snapGrid}
-              onSelectUnit={(id) => setSelection(id ? { kind: 'unit', id } : null)}
-              onMoveUnit={(id, pos) => store.updatePlacement(id, { position: pos }, false)}
+              onSelectUnit={(id) => {
+                if (!presentationMode) setSelection(id ? { kind: 'unit', id } : null);
+              }}
+              onMoveUnit={(id, pos) => {
+                if (!presentationMode) store.updatePlacement(id, { position: pos }, false);
+              }}
               onBeginDrag={store.beginDrag}
               onEndDrag={store.endDrag}
               onCaptureSnapshot={handleCaptureSnapshot}
+              projectName={project.name}
+              clientName={project.client}
+              roomName={room.name}
+              totalPriceLabel={formatCurrency(
+                derived.cost.grandTotal,
+                project.settings.currency,
+                project.settings.persianDigits,
+                locale
+              )}
+              presentationMode={presentationMode}
+              onTogglePresentation={() => setPresentationMode((v) => !v)}
               dark={dark}
               t={t}
             />
@@ -310,6 +381,7 @@ export default function App() {
           )}
         </main>
 
+        {!presentationMode && (
         <Inspector
           room={room}
           selection={selection}
@@ -344,8 +416,10 @@ export default function App() {
           onUpdateSnapGrid={(snapGrid) => store.updateSettings({ snapGrid })}
           t={t}
         />
+        )}
       </div>
 
+      {!presentationMode && (
       <BottomDrawer
         open={drawerOpen}
         onToggleOpen={() => setDrawerOpen((o) => !o)}
@@ -365,6 +439,8 @@ export default function App() {
         onSaveOffcut={store.saveOffcut}
         onAddManualOffcut={store.addManualOffcut}
         onConsumeUsedOffcuts={store.consumeUsedOffcuts}
+        onConfirmOffcut={store.confirmOffcut}
+        activeProjectId={project.id}
         onRemoveOffcut={store.removeOffcut}
         onClearOffcuts={store.clearOffcuts}
         onUpsertPartOverride={store.upsertPartOverride}
@@ -403,6 +479,7 @@ export default function App() {
         onOpenLabels={() => setModal('labels')}
         t={t}
       />
+      )}
 
       {/* Modals */}
       {modal === 'profiles' && (
@@ -435,6 +512,12 @@ export default function App() {
           activeRoom={room}
           aggregated={derived.aggregated}
           nesting={derived.nesting}
+          cost={derived.cost}
+          edgeSummary={derived.edgeSummary}
+          hardwareSummary={derived.hardwareSummary}
+          customUnits={store.customUnits}
+          offcuts={store.savedOffcuts}
+          historySnapshots={store.snapshots}
           snapshots={snapshots}
           onRemoveSnapshot={(idx) => setSnapshots((prev) => prev.filter((_, i) => i !== idx))}
           onUpdateShopProfile={store.updateShopProfile}
@@ -539,6 +622,25 @@ export default function App() {
           locale={locale}
           onApplyTheme={store.applyMaterialTheme}
           onApplyBulkEdit={store.applyBulkEdit}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal === 'kanban' && (
+        <ProductionKanbanModal
+          rooms={project.rooms}
+          activeRoomId={store.activeRoomId}
+          templates={project.templates}
+          partsByPlacement={derived.partsByPlacement}
+          warnings={derived.allWarnings}
+          productionStatuses={project.productionStatuses ?? {}}
+          persianDigits={project.settings.persianDigits}
+          locale={locale}
+          onSetStage={store.setUnitProductionStage}
+          onBulkSetStage={store.bulkSetProductionStage}
+          onSelectPlacement={(roomId, placementId) => {
+            if (roomId !== store.activeRoomId) store.switchRoom(roomId);
+            setSelection({ kind: 'unit', id: placementId });
+          }}
           onClose={() => setModal(null)}
         />
       )}

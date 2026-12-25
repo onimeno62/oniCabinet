@@ -2,7 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Activity, Box, Camera, DoorClosed, DoorOpen, Eye, EyeOff, Grid2X2, Lamp, Lightbulb, Moon, RotateCcw, Sun } from 'lucide-react';
+import {
+  Activity,
+  Box,
+  Camera,
+  DoorClosed,
+  DoorOpen,
+  Eye,
+  EyeOff,
+  Grid2X2,
+  Images,
+  Lamp,
+  Lightbulb,
+  Maximize2,
+  Minimize2,
+  Moon,
+  Pause,
+  Play,
+  RotateCcw,
+  Sun,
+  Video,
+} from 'lucide-react';
 import type { Material as CabMaterial, Part, Room, UnitTemplate } from '../core/model/types';
 import { computeSnappedPosition, getPlacementBounds, getRoomBounds, getWallLength } from '../core/room/geometry';
 import { getApplianceCutoutSpec } from '../core/room/cutouts';
@@ -44,6 +64,12 @@ interface Viewport3DProps {
   onBeginDrag: () => void;
   onEndDrag: () => void;
   onCaptureSnapshot?: (dataUrl: string) => void;
+  projectName?: string;
+  clientName?: string;
+  roomName?: string;
+  totalPriceLabel?: string;
+  presentationMode?: boolean;
+  onTogglePresentation?: () => void;
   dark: boolean;
   t: Messages;
 }
@@ -64,6 +90,12 @@ export function Viewport3D({
   onBeginDrag,
   onEndDrag,
   onCaptureSnapshot,
+  projectName,
+  clientName,
+  roomName,
+  totalPriceLabel,
+  presentationMode = false,
+  onTogglePresentation,
   dark,
   t,
 }: Viewport3DProps) {
@@ -80,6 +112,12 @@ export function Viewport3D({
   const [activePreset, setActivePreset] = useState<CameraPreset>('persp');
   const [dragReadout, setDragReadout] = useState<string | null>(null);
   const [snapFlash, setSnapFlash] = useState(false);
+  const [turntablePlaying, setTurntablePlaying] = useState(false);
+  const [recordingTurntable, setRecordingTurntable] = useState(false);
+  const [showPriceInPresentation, setShowPriceInPresentation] = useState(true);
+  const [presentNotice, setPresentNotice] = useState<string | null>(null);
+  const turntableRef = useRef(false);
+  turntableRef.current = turntablePlaying;
 
   // Keep latest props & callbacks in refs so scene never tears down on UI updates
   const propsRef = useRef({
@@ -138,6 +176,9 @@ export function Viewport3D({
     updateTheme: () => void;
     setPreset: (preset: CameraPreset) => void;
     captureSnapshot: () => string | null;
+    captureAnglePack: () => string[];
+    recordTurntableVideo: (filenameBase: string) => void;
+    kickRender: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -382,6 +423,11 @@ export function Viewport3D({
           } else {
             renderDirty = true;
           }
+        } else if (turntableRef.current) {
+          const offset = camera.position.clone().sub(controls.target);
+          offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.55 * dt);
+          camera.position.copy(controls.target).add(offset);
+          renderDirty = true;
         }
 
         controls.update();
@@ -399,6 +445,10 @@ export function Viewport3D({
     controls.addEventListener('change', requestRender);
     controls.addEventListener('start', () => {
       camTransitioning = false;
+      if (turntableRef.current) {
+        turntableRef.current = false;
+        setTurntablePlaying(false);
+      }
     });
 
     const clearDynamic = (group: THREE.Group) => {
@@ -1284,7 +1334,110 @@ export function Viewport3D({
       }
     };
 
-    apiRef.current = { rebuildScene, updateTheme, setPreset, captureSnapshot };
+    const captureAnglePack = (): string[] => {
+      const savedPos = camera.position.clone();
+      const savedTarget = controls.target.clone();
+      const urls: string[] = [];
+      try {
+        for (const pr of ['persp', 'front', 'corner', 'top'] as CameraPreset[]) {
+          setPreset(pr, true);
+          controls.update();
+          renderer.render(scene, camera);
+          urls.push(renderer.domElement.toDataURL('image/png'));
+        }
+      } catch {
+        // ignore capture error
+      } finally {
+        camera.position.copy(savedPos);
+        controls.target.copy(savedTarget);
+        camTransitioning = false;
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      return urls;
+    };
+
+    const recordTurntableVideo = (filenameBase: string) => {
+      if (typeof MediaRecorder === 'undefined' || !renderer.domElement.captureStream) {
+        setPresentNotice('مرورگر شما از ضبط ویدیو پشتیبانی نمی‌کند — از دکمه «ثبت ۴ زاویه» استفاده کنید.');
+        window.setTimeout(() => setPresentNotice(null), 3500);
+        return;
+      }
+      const stream = renderer.domElement.captureStream(30);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : '';
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      } catch {
+        setPresentNotice('امکان شروع ضبط ویدیو وجود نداشت.');
+        window.setTimeout(() => setPresentNotice(null), 3000);
+        return;
+      }
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        setRecordingTurntable(false);
+        const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${filenameBase.replace(/\s+/g, '-')}-360.webm`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        setPresentNotice('ویدیوی چرخش ۳۶۰° ذخیره و دانلود شد.');
+        window.setTimeout(() => setPresentNotice(null), 3000);
+      };
+
+      // Pause interactive turntable so only the recorder drives camera motion
+      if (turntableRef.current) {
+        turntableRef.current = false;
+        setTurntablePlaying(false);
+      }
+      camTransitioning = false;
+
+      setRecordingTurntable(true);
+      setPresentNotice('در حال ضبط ویدیوی چرخش ۳۶۰° (۶ ثانیه)...');
+      recorder.start();
+
+      const startPos = camera.position.clone().sub(controls.target);
+      const startTime = performance.now();
+      const durationMs = 6000;
+      const step = () => {
+        if (recorder.state !== 'recording') return;
+        const elapsed = performance.now() - startTime;
+        const tNorm = Math.min(1, elapsed / durationMs);
+        const rotated = startPos.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), tNorm * Math.PI * 2);
+        camera.position.copy(controls.target).add(rotated);
+        controls.update();
+        renderer.render(scene, camera);
+        if (tNorm < 1) {
+          window.requestAnimationFrame(step);
+        } else {
+          recorder.stop();
+        }
+      };
+      window.requestAnimationFrame(step);
+    };
+
+    const kickRender = () => {
+      requestRender();
+    };
+
+    apiRef.current = {
+      rebuildScene,
+      updateTheme,
+      setPreset,
+      captureSnapshot,
+      captureAnglePack,
+      recordTurntableVideo,
+      kickRender,
+    };
 
     return () => {
       ro.disconnect();
@@ -1338,8 +1491,27 @@ export function Viewport3D({
   }, [dark]);
 
   const handlePreset = (p: CameraPreset) => {
+    setTurntablePlaying(false);
     setActivePreset(p);
     apiRef.current?.setPreset(p);
+  };
+
+  const toggleTurntable = () => {
+    setTurntablePlaying((prev) => {
+      const next = !prev;
+      turntableRef.current = next;
+      if (next) apiRef.current?.kickRender();
+      return next;
+    });
+  };
+
+  const handleCapturePack = () => {
+    if (!onCaptureSnapshot || !apiRef.current) return;
+    const urls = apiRef.current.captureAnglePack();
+    // Prepending each shot reverses order; iterate backwards so hero 'persp' stays first
+    [...urls].reverse().forEach((u) => onCaptureSnapshot(u));
+    setPresentNotice(`${urls.length} تصویر از زوایای اصلی برای پیش‌فاکتور PDF ثبت شد.`);
+    window.setTimeout(() => setPresentNotice(null), 2800);
   };
 
   return (
@@ -1360,9 +1532,88 @@ export function Viewport3D({
         </div>
       )}
 
+      {/* Client Presentation Mode Header Overlay */}
+      {presentationMode && (
+        <div
+          className="pointer-events-auto absolute top-4 right-4 left-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border px-4 py-2.5 shadow-lg backdrop-blur-md"
+          style={{
+            backgroundColor: dark ? 'rgba(20, 22, 24, 0.78)' : 'rgba(255, 255, 255, 0.85)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+          dir="rtl"
+        >
+          <div>
+            <div className="text-sm font-bold">{projectName ?? 'طرح کابینت'}</div>
+            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              {[roomName, clientName ? `مشتری: ${clientName}` : null].filter(Boolean).join(' · ') || 'نمای ارائه سه‌بعدی'}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {totalPriceLabel && (
+              <div className="flex items-center gap-1.5">
+                {showPriceInPresentation && (
+                  <div
+                    className="rounded-[5px] border px-3 py-1 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    برآورد پروژه: <span className="font-mono-tech" dir="ltr">{totalPriceLabel}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowPriceInPresentation((v) => !v)}
+                  className="rounded-[4px] border px-2 py-1 text-[10px]"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                >
+                  {showPriceInPresentation ? 'مخفی‌کردن قیمت' : 'نمایش قیمت'}
+                </button>
+              </div>
+            )}
+            {onTogglePresentation && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTurntablePlaying(false);
+                  onTogglePresentation();
+                }}
+                className="flex items-center gap-1 rounded-[4px] border px-2.5 py-1 text-xs font-medium"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Minimize2 size={13} />
+                <span>خروج (Esc)</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {presentNotice && (
+        <div
+          className="pointer-events-none absolute top-18 left-1/2 -translate-x-1/2 rounded-[5px] border px-3.5 py-1.5 text-xs font-medium shadow-md"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--accent)',
+            color: 'var(--accent)',
+          }}
+          dir="rtl"
+        >
+          {presentNotice}
+        </div>
+      )}
+
       {/* Compact bottom-center viewport toolbar (zero side-flank occlusion) */}
       <div
-        className="pointer-events-auto absolute bottom-3 left-1/2 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[6px] border px-3 py-1.5 text-xs"
+        className="pointer-events-auto absolute bottom-3 left-1/2 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[6px] border px-3 py-1.5 text-xs shadow-sm"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
@@ -1568,9 +1819,67 @@ export function Viewport3D({
 
         <button
           type="button"
+          onClick={toggleTurntable}
+          title="چرخش خودکار ۳۶۰ درجه (Turntable)"
+          className="flex items-center gap-1 whitespace-nowrap rounded-[4px] border px-2 py-1 text-[11px] transition-colors"
+          style={
+            turntablePlaying
+              ? { backgroundColor: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-text)' }
+              : { borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
+          }
+        >
+          {turntablePlaying ? <Pause size={13} /> : <Play size={13} />}
+          <span>{turntablePlaying ? 'توقف ۳۶۰°' : 'چرخش ۳۶۰°'}</span>
+        </button>
+
+        {onCaptureSnapshot && (
+          <button
+            type="button"
+            onClick={handleCapturePack}
+            title="ثبت همزمان ۴ زاویه اصلی (سه‌بعدی، روبرو، گوشه، بالا) برای PDF"
+            className="flex items-center gap-1 whitespace-nowrap rounded-[4px] border px-2 py-1 text-[11px] transition-colors"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+          >
+            <Images size={13} />
+            <span>۴ زاویه</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={recordingTurntable}
+          onClick={() => apiRef.current?.recordTurntableVideo(projectName ?? 'onicabinet')}
+          title="ضبط و دانلود ویدیوی چرخش ۳۶۰° (WebM)"
+          className="flex items-center gap-1 whitespace-nowrap rounded-[4px] border px-2 py-1 text-[11px] transition-colors disabled:opacity-50"
+          style={
+            recordingTurntable
+              ? { backgroundColor: 'var(--status-error-bg)', borderColor: 'var(--status-error)', color: 'var(--status-error)' }
+              : { borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
+          }
+        >
+          <Video size={13} />
+          <span>{recordingTurntable ? 'در حال ضبط...' : 'ویدیو ۳۶۰°'}</span>
+        </button>
+
+        {onTogglePresentation && !presentationMode && (
+          <button
+            type="button"
+            onClick={onTogglePresentation}
+            title="حالت تمام‌صفحه ارائه به مشتری"
+            className="flex items-center gap-1 whitespace-nowrap rounded-[4px] border px-2 py-1 text-[11px] font-medium transition-colors"
+            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+          >
+            <Maximize2 size={13} />
+            <span>ارائه</span>
+          </button>
+        )}
+
+        <button
+          type="button"
           onClick={() => {
             setExplode(0);
             setDoorsOpen(false);
+            setTurntablePlaying(false);
             handlePreset('persp');
           }}
           title={t.resetCamera}

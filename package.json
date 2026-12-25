@@ -1,16 +1,19 @@
 {
-  "name": "react-example",
+  "name": "onicabinet",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/core.test.ts"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@fontsource/vazirmatn": "^5.3.1",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/qrcode": "^1.5.6",

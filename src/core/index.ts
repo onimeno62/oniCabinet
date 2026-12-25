@@ -11,6 +11,8 @@ export * from './room/geometry';
 export * from './room/cutouts';
 export * from './room/defaults';
 export * from './export/dxf';
+export * from './export/purchaseOrder';
+export * from './export/projectBundle';
 export * from './templates/accessories';
 export * from './templates/slotBuilder';
 export * from './machining/drilling';

@@ -1,5 +1,6 @@
 import {
   Box,
+  ClipboardList,
   Download,
   FolderOpen,
   FolderPlus,
@@ -7,6 +8,7 @@ import {
   LayoutGrid,
   Moon,
   Palette,
+  Presentation,
   Redo2,
   Ruler,
   SlidersHorizontal,
@@ -35,6 +37,8 @@ interface TopBarProps {
   onOpenProfiles: () => void;
   onOpenMaterials: () => void;
   onOpenThemes: () => void;
+  onOpenKanban: () => void;
+  onOpenPresentation: () => void;
   onOpenLibrary: () => void;
   onOpenAutoLayout: () => void;
   onOpenExport: () => void;
@@ -60,6 +64,8 @@ export function TopBar({
   onOpenProfiles,
   onOpenMaterials,
   onOpenThemes,
+  onOpenKanban,
+  onOpenPresentation,
   onOpenLibrary,
   onOpenAutoLayout,
   onOpenExport,
@@ -211,6 +217,24 @@ export function TopBar({
         >
           <Wand2 size={13} />
           <span>{locale === 'fa' ? 'تم و گروهی' : 'Themes'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenKanban}
+          className="hidden items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-panel)] lg:flex"
+          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+        >
+          <ClipboardList size={13} />
+          <span>{locale === 'fa' ? 'کانبان تولید' : 'Kanban'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenPresentation}
+          className="hidden items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-panel)] xl:flex"
+          style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent)' }}
+        >
+          <Presentation size={13} />
+          <span>{locale === 'fa' ? 'حالت ارائه' : 'Present'}</span>
         </button>
         <button
           type="button"

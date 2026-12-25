@@ -203,10 +203,17 @@ export function PrintReport({
               <tr><td>ورق و متریال</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.materialsTotal, cur, pd, loc)}</td></tr>
               <tr><td>نوار لبه‌چسب</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.edgeBandsTotal, cur, pd, loc)}</td></tr>
               <tr><td>یراق‌آلات</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.hardwareTotal, cur, pd, loc)}</td></tr>
-              <tr><td>دستمزد ({cost.laborBasisLabel})</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.laborTotal, cur, pd, loc)}</td></tr>
+              <tr><td>دستمزد و اجرا ({cost.laborBasisLabel})</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.laborTotal + cost.profitAmount, cur, pd, loc)}</td></tr>
               <tr><td>حمل و نصب</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.transport, cur, pd, loc)}</td></tr>
-              <tr><td>سود</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.profitAmount, cur, pd, loc)}</td></tr>
-              <tr><td>مالیات</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.taxAmount, cur, pd, loc)}</td></tr>
+              {cost.discount > 0 && (
+                <tr className="text-[#0f6b4b]">
+                  <td>تخفیف</td>
+                  <td className="font-mono-tech" dir="ltr">−{formatCurrency(cost.discount, cur, pd, loc)}</td>
+                </tr>
+              )}
+              {cost.taxAmount > 0 && (
+                <tr><td>مالیات و عوارض</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.taxAmount, cur, pd, loc)}</td></tr>
+              )}
               <tr className="font-bold"><td>جمع کل نهایی</td><td className="font-mono-tech" dir="ltr">{formatCurrency(cost.grandTotal, cur, pd, loc)}</td></tr>
             </tbody>
           </table>

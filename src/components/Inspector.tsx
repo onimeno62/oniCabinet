@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { BookOpen, Copy, Trash2 } from 'lucide-react';
 import type {
   ConstructionProfile,
@@ -63,20 +64,50 @@ function NumericInput({
   step?: number;
   onChange: (n: number) => void;
 }) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+
+  const commitDraft = () => {
+    const cleaned = normalizeDigits(draft).trim();
+    if (cleaned === '' || cleaned === '-') {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped =
+      min !== undefined && parsed < min ? min : max !== undefined && parsed > max ? max : parsed;
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
   return (
     <input
       type="text"
       inputMode="numeric"
       dir="ltr"
-      value={String(value)}
-      onChange={(e) => {
-        const cleaned = normalizeDigits(e.target.value);
-        if (cleaned === '' || cleaned === '-') return;
-        const parsed = Number(cleaned);
-        if (!Number.isFinite(parsed)) return;
-        const clamped =
-          min !== undefined && parsed < min ? min : max !== undefined && parsed > max ? max : parsed;
-        onChange(clamped);
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        commitDraft();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(String(value));
+          setFocused(false);
+          e.currentTarget.blur();
+        }
       }}
       step={step}
       className="font-mono-tech w-full rounded-[4px] border px-2 py-1 text-xs"

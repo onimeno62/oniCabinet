@@ -1,26 +1,51 @@
-import { useState } from 'react';
-import { FileCode2, FileJson, FileSpreadsheet, ImagePlus, Printer, Trash2, X, FileText } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  FileCode2,
+  FileJson,
+  FileSpreadsheet,
+  ImagePlus,
+  PackageCheck,
+  Printer,
+  ShoppingCart,
+  Trash2,
+  X,
+  FileText,
+} from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   buildAllSheetsDxf,
   buildCsvString,
   buildExportMatrix,
   buildPlanDxf,
+  buildProjectBundle,
+  buildPurchaseOrder,
+  buildPurchaseOrderCsv,
+  buildPurchaseOrderWorkbookData,
   DEFAULT_EXPORT_PRESETS,
   type AggregatedPartRow,
+  type CostBreakdown,
+  type EdgeBandSummaryRow,
   type ExportMappingPreset,
+  type HardwareSummaryRow,
   type NestingResult,
   type Project,
   type Room,
   type ShopProfile,
 } from '../core';
 import type { Messages } from '../i18n/messages';
+import { formatCurrency } from '../i18n/format';
 
 interface ExportModalProps {
   project: Project;
   activeRoom?: Room;
   aggregated: AggregatedPartRow[];
   nesting: NestingResult;
+  cost: CostBreakdown;
+  edgeSummary: EdgeBandSummaryRow[];
+  hardwareSummary: HardwareSummaryRow[];
+  customUnits?: unknown[];
+  offcuts?: unknown[];
+  historySnapshots?: unknown[];
   snapshots: string[];
   onRemoveSnapshot: (idx: number) => void;
   onUpdateShopProfile: (patch: Partial<ShopProfile>) => void;
@@ -35,6 +60,12 @@ export function ExportModal({
   activeRoom,
   aggregated,
   nesting,
+  cost,
+  edgeSummary,
+  hardwareSummary,
+  customUnits,
+  offcuts,
+  historySnapshots,
   snapshots,
   onRemoveSnapshot,
   onUpdateShopProfile,
@@ -61,14 +92,23 @@ export function ExportModal({
     hardwareCatalog: project.hardwareCatalog,
   };
 
+  const [includeAllOffcuts, setIncludeAllOffcuts] = useState(true);
+
+  const po = useMemo(
+    () => buildPurchaseOrder({ project, cost, edgeSummary, hardwareSummary }),
+    [project, cost, edgeSummary, hardwareSummary]
+  );
+
   const triggerDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
+
+  const safeSlug = project.name.trim().replace(/\s+/g, '-') || project.id;
 
   const handleExportCsv = () => {
     const csv = buildCsvString(aggregated, preset, catalogs);
@@ -100,9 +140,41 @@ export function ExportModal({
     XLSX.writeFile(wb, `${project.id}-cutlist.xlsx`);
   };
 
+  const handleExportPoCsv = () => {
+    const csv = buildPurchaseOrderCsv(po);
+    triggerDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `${safeSlug}-PO.csv`
+    );
+  };
+
+  const handleExportPoXlsx = () => {
+    const data = buildPurchaseOrderWorkbookData(po);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data.summaryRows), 'خلاصه سفارش');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data.sheetOrderRows), 'سفارش ورق');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data.edgeOrderRows), 'نوار لبه');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data.hardwareOrderRows), 'یراق‌آلات');
+    XLSX.writeFile(wb, `${safeSlug}-PO.xlsx`);
+  };
+
   const handleExportProject = () => {
-    const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
-    triggerDownload(blob, `${project.name.replace(/\s+/g, '-')}.onicab`);
+    const payload = customUnits && customUnits.length > 0 ? { ...project, customUnits } : project;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    triggerDownload(blob, `${safeSlug}.onicab`);
+  };
+
+  const handleExportCompleteBundle = () => {
+    const packedOffcuts = includeAllOffcuts ? (offcuts ?? []) : [];
+    const bundle = buildProjectBundle({
+      project,
+      customUnits: customUnits ?? [],
+      offcuts: packedOffcuts,
+      historySnapshots: historySnapshots ?? [],
+      renderSnapshots: snapshots,
+    });
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    triggerDownload(blob, `${safeSlug}-bundle.onicab`);
   };
 
   const handleExportPlanDxf = () => {
@@ -213,6 +285,78 @@ export function ExportModal({
               <FileJson size={18} style={{ color: 'var(--status-warning)' }} />
               <span>.onicab</span>
             </button>
+          </div>
+
+          {/* Supplier PO & Complete Single-File Bundle */}
+          <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                <ShoppingCart size={13} style={{ color: 'var(--accent)' }} />
+                سفارش خرید تامین‌کننده (PO) و بسته کامل پروژه
+              </span>
+              <span className="font-mono-tech text-[11px]" style={{ color: 'var(--accent)' }} dir="ltr">
+                {formatCurrency(po.grandTotal, project.settings.currency, project.settings.persianDigits, project.settings.locale)}
+              </span>
+            </div>
+
+            <div
+              className="mb-2.5 flex flex-wrap items-center gap-3 rounded-[5px] border px-2.5 py-1.5 text-[11px]"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+            >
+              <span>ورق: <strong className="font-mono-tech">{po.sheetRows.length}</strong> قلم</span>
+              <span>نوار لبه: <strong className="font-mono-tech">{po.edgeRows.length}</strong> قلم</span>
+              <span>یراق‌آلات: <strong className="font-mono-tech">{po.hardwareRows.length}</strong> قلم</span>
+              <span className="mr-auto text-[10px]">بدون افشای سود و دستمزد داخلی</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={handleExportPoXlsx}
+                disabled={po.rows.length === 0}
+                className="flex flex-col items-center gap-1 rounded-[5px] border p-2.5 font-medium transition-colors hover:border-[var(--status-success)] hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <FileSpreadsheet size={16} style={{ color: 'var(--status-success)' }} />
+                <span>سفارش خرید Excel</span>
+                <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>۴ شیت تفکیک‌شده</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPoCsv}
+                disabled={po.rows.length === 0}
+                className="flex flex-col items-center gap-1 rounded-[5px] border p-2.5 font-medium transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <FileText size={16} style={{ color: 'var(--accent)' }} />
+                <span>سفارش خرید CSV</span>
+                <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>سازگار با اکسل فارسی</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCompleteBundle}
+                className="flex flex-col items-center gap-1 rounded-[5px] border p-2.5 font-medium transition-colors hover:border-[var(--status-warning)] hover:bg-[var(--accent-soft)]"
+                style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' }}
+              >
+                <PackageCheck size={16} style={{ color: 'var(--accent)' }} />
+                <span>بسته کامل تک‌فایلی</span>
+                <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                  {project.rooms.length} فضا · {(customUnits ?? []).length} سفارشی · {(historySnapshots ?? []).length} تاریخچه
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={includeAllOffcuts}
+                  onChange={(e) => setIncludeAllOffcuts(e.target.checked)}
+                />
+                <span>شامل انبار تیکه‌ورق ({(offcuts ?? []).length} قطعه) در بسته کامل</span>
+              </label>
+              <span>تصاویر سه‌بعدی پیوست: {snapshots.length}</span>
+            </div>
           </div>
 
           {/* Shop Branding & Proposal PDF Settings */}

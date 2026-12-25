@@ -139,13 +139,41 @@ export const ProjectSchema = z.object({
   name: z.string(),
   client: z.string().optional(),
   updatedAt: z.string(),
-  rooms: z.array(z.any()),
+  rooms: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      walls: z.array(z.any()),
+      openings: z.array(z.any()),
+      obstacles: z.array(z.any()),
+      utilities: z.array(z.any()).optional(),
+      ceilingHeight: z.number().positive(),
+      placements: z.array(z.any()),
+    })
+  ).min(1),
   materials: z.array(MaterialSchema),
   edgeBands: z.array(EdgeBandSchema),
   hardwareCatalog: z.array(HardwareItemSchema),
   hardwareBrandTier: z.enum(['economy', 'mid-fantoni', 'premium-blum', 'custom']).optional(),
   profiles: z.array(ConstructionProfileSchema),
   templates: z.array(z.any()),
+  customUnits: z.array(z.any()).optional(),
+  productionStatuses: z
+    .record(
+      z.string(),
+      z.enum(['design', 'cut', 'edge', 'cnc', 'assembly', 'ready', 'installed'])
+    )
+    .optional(),
+  shopProfile: z
+    .object({
+      name: z.string(),
+      phone: z.string().optional(),
+      address: z.string().optional(),
+      logoDataUrl: z.string().optional(),
+      validityDays: z.number().optional(),
+      termsText: z.string().optional(),
+    })
+    .optional(),
   priceList: z.object({
     materials: z.record(z.string(), z.number().nonnegative()),
     edgeBands: z.record(z.string(), z.number().nonnegative()),

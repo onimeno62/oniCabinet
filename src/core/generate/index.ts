@@ -44,7 +44,12 @@ function getEdgeThickness(
 /**
  * Pure deterministic hash for caching generate() output.
  */
-function cacheKey(unit: UnitInstance, template: UnitTemplate, profile: ConstructionProfile): string {
+function cacheKey(
+  unit: UnitInstance,
+  template: UnitTemplate,
+  profile: ConstructionProfile,
+  catalogs: Catalogs
+): string {
   return JSON.stringify({
     id: unit.id,
     code: unit.code,
@@ -65,6 +70,10 @@ function cacheKey(unit: UnitInstance, template: UnitTemplate, profile: Construct
       cn: template.constraints,
     },
     p: profile,
+    c: {
+      m: catalogs.materials.map((m) => [m.id, m.thickness, m.sheetLength, m.sheetWidth, m.grain]),
+      e: catalogs.edgeBands.map((e) => [e.id, e.thickness]),
+    },
   });
 }
 
@@ -134,15 +143,32 @@ export function buildProfileEnv(
 function findMaterial(
   role: string,
   unit: UnitInstance,
-  catalogs: Catalogs
+  catalogs: Catalogs,
+  desiredThickness?: number
 ): Material | undefined {
   const mappedId = unit.materialMap[role] ?? unit.materialMap.body;
   if (mappedId) {
     const found = catalogs.materials.find((m) => m.id === mappedId);
     if (found) return found;
   }
-  if (role === 'back') return catalogs.materials.find((m) => m.isBackPanel) ?? catalogs.materials[0];
-  if (role === 'countertop') return catalogs.materials.find((m) => m.isCountertop) ?? catalogs.materials[0];
+  if (role === 'back') {
+    if (desiredThickness !== undefined) {
+      const exact = catalogs.materials.find(
+        (m) => m.isBackPanel && Math.abs(m.thickness - desiredThickness) < 0.5
+      );
+      if (exact) return exact;
+    }
+    return catalogs.materials.find((m) => m.isBackPanel) ?? catalogs.materials[0];
+  }
+  if (role === 'countertop') {
+    return catalogs.materials.find((m) => m.isCountertop) ?? catalogs.materials[0];
+  }
+  if (desiredThickness !== undefined) {
+    const exact = catalogs.materials.find(
+      (m) => !m.isBackPanel && !m.isCountertop && Math.abs(m.thickness - desiredThickness) < 0.5
+    );
+    if (exact) return exact;
+  }
   return catalogs.materials[0];
 }
 
@@ -156,7 +182,7 @@ export function generate(
   profile: ConstructionProfile,
   catalogs: Catalogs
 ): GenerateResult {
-  const key = cacheKey(unit, template, profile);
+  const key = cacheKey(unit, template, profile, catalogs);
   const cached = generateCache.get(key);
   if (cached) return cached;
 
@@ -215,7 +241,17 @@ export function generate(
     if (count === 0) continue;
 
     const matRole = pdef.materialRole ?? (pdef.role === 'back' ? 'back' : pdef.role === 'door' || pdef.role === 'drawerFront' ? 'front' : pdef.role === 'countertop' ? 'countertop' : 'body');
-    const mat = findMaterial(matRole, unit, catalogs);
+    const expectedT =
+      matRole === 'back'
+        ? profile.thickness.back
+        : matRole === 'front'
+          ? profile.thickness.front
+          : matRole === 'shelf'
+            ? profile.thickness.shelf
+            : matRole === 'countertop'
+              ? profile.defaults.counterThickness
+              : profile.thickness.body;
+    const mat = findMaterial(matRole, unit, catalogs, expectedT);
     if (!mat) {
       warnings.push({
         id: `${unit.id}-${pdef.id}-nomat`,
@@ -357,6 +393,38 @@ export function generate(
           message: {
             fa: `قطعه «${pdef.name.fa}» (${label}) با اندازه ${cutLength}×${cutWidth} از ورق مفید ${finalMat.name.fa} (${usableLen}×${usableWid}) بزرگ‌تر است — ابعاد را کم کنید یا ورق بزرگ‌تر انتخاب کنید.`,
             en: `Part "${pdef.name.en}" (${label}) ${cutLength}×${cutWidth}mm exceeds usable sheet ${finalMat.name.en} (${usableLen}×${usableWid}mm).`,
+          },
+        });
+      }
+
+      // Check material thickness vs profile calculated thickness
+      if (pdef.role !== 'countertop' && Math.abs(thickness - finalMat.thickness) > 0.5) {
+        warnings.push({
+          id: `${unit.id}-${label}-thickness`,
+          severity: 'error',
+          code: 'THICKNESS_MISMATCH',
+          unitId: unit.id,
+          unitCode: unit.code,
+          partLabel: label,
+          message: {
+            fa: `ضخامت قطعه «${pdef.name.fa}» (${thickness}mm) با ضخامت ورق انتخاب‌شده «${finalMat.name.fa}» (${finalMat.thickness}mm) همخوانی ندارد.`,
+            en: `Part "${pdef.name.en}" thickness (${thickness}mm) mismatches material "${finalMat.name.en}" (${finalMat.thickness}mm).`,
+          },
+        });
+      }
+
+      // Check countertop slab width overflow (e.g. island or L-corner wider than 650mm standard slab)
+      if (pdef.role === 'countertop' && finWidth > finalMat.sheetWidth + 1) {
+        warnings.push({
+          id: `${unit.id}-${label}-ct-width`,
+          severity: 'warning',
+          code: 'COUNTERTOP_OVERWIDTH',
+          unitId: unit.id,
+          unitCode: unit.code,
+          partLabel: label,
+          message: {
+            fa: `عمق صفحه «${pdef.name.fa}» (${finWidth}mm) از عرض استاندارد ورق صفحه (${finalMat.sheetWidth}mm) بیشتر است — نیاز به ورق عریض یا درز/برش سفارشی دارید.`,
+            en: `Countertop width (${finWidth}mm) exceeds slab width (${finalMat.sheetWidth}mm).`,
           },
         });
       }

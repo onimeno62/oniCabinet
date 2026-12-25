@@ -57,7 +57,8 @@ export interface PanelMachiningMap {
  */
 export function generatePanelMachining(
   parts: Part[],
-  profile: ConstructionProfile
+  defaultProfile: ConstructionProfile,
+  profilesByUnit?: Map<string, ConstructionProfile>
 ): PanelMachiningMap[] {
   const byUnit = new Map<string, Part[]>();
   for (const p of parts) {
@@ -67,17 +68,22 @@ export function generatePanelMachining(
   }
 
   const maps: PanelMachiningMap[] = [];
-  const t = profile.thickness.body;
-  const joinery = profile.joinery.type;
-  const backMode = profile.backPanel.mode;
-  const backT = profile.thickness.back;
-  const grooveOffset = profile.backPanel.grooveOffset;
-  const grooveDepth = profile.backPanel.grooveDepth;
 
-  for (const [, unitParts] of byUnit.entries()) {
+  for (const [unitId, unitParts] of byUnit.entries()) {
+    const profile = profilesByUnit?.get(unitId) ?? defaultProfile;
+    const t = profile.thickness.body;
+    const joinery = profile.joinery.type;
+    const backMode = profile.backPanel.mode;
+    const backT = profile.thickness.back;
+    const grooveOffset = profile.backPanel.grooveOffset;
+    const grooveDepth = profile.backPanel.grooveDepth;
+    const rebateDepth = profile.backPanel.rebate;
+
     const hasDoors = unitParts.some((p) => p.role === 'door');
     const hasShelves = unitParts.some((p) => p.role === 'shelf');
-    const hasDrawers = unitParts.some((p) => p.role === 'drawerFront');
+    const drawerParts = unitParts
+      .filter((p) => p.role === 'drawerFront')
+      .sort((a, b) => a.mesh.pos[1] - b.mesh.pos[1]);
 
     for (const p of unitParts) {
       if (p.role === 'countertop' || p.role === 'back' || p.role === 'other' || p.role === 'plinth') {
@@ -128,9 +134,17 @@ export function generatePanelMachining(
       };
 
       if (p.role === 'side' || p.role === 'divider') {
-        // Front edge is at x = faceW, back edge is at x = 0
-        const frontPinX = faceW - 37;
-        const backPinX = Math.max(37, grooveOffset + backT + 37);
+        // Mirror right side inner face so front edge sits opposite left side when assembled
+        const isRightSide = p.role === 'side' && p.mesh.pos[0] > 100;
+        const mapX = (fromBack: number) => (isRightSide ? faceW - fromBack : fromBack);
+        const frontPinX = mapX(faceW - 37);
+        const backInsetFromBack =
+          backMode === 'groove'
+            ? grooveOffset + backT + 37
+            : backMode === 'rebate'
+              ? backT + 37
+              : 37;
+        const backPinX = mapX(Math.min(faceW - 80, Math.max(37, backInsetFromBack)));
 
         // Joinery holes near bottom (y = t/2) and top (y = faceH - t/2)
         const joinYBottom = t / 2;
@@ -145,7 +159,7 @@ export function generatePanelMachining(
             } else if (joinery === 'dowel') {
               addHole('dowel', 'inner', jx, jy, 8, 13, 'Dowel 8mm');
             } else {
-              addHole('confirmat', 'inner', jx, jy, 5, 16, 'Confirmat pilot');
+              addHole('confirmat', 'inner', jx, jy, 5, 16, joinery === 'screw' ? 'Screw pilot' : 'Confirmat pilot');
             }
           }
         }
@@ -174,25 +188,51 @@ export function generatePanelMachining(
           }
         }
 
-        // Drawer slide 32mm pilot rows
-        if (hasDrawers && faceW > 300) {
-          const slideY = Math.max(85, Math.min(180, faceH * 0.25));
-          for (const sx of [frontPinX, frontPinX - 128, frontPinX - 256]) {
-            if (sx > backPinX) addHole('slide-pilot', 'inner', sx, slideY, 5, 11, 'Slide pilot');
-          }
+        // Drawer slide 32mm pilot rows — one distinct row per actual drawer front
+        if (drawerParts.length > 0 && faceW > 300) {
+          drawerParts.forEach((dr, dIdx) => {
+            const rawY = dr.mesh.pos[1] + dr.mesh.size[1] / 2 - p.mesh.pos[1];
+            const slideY = Math.max(48, Math.min(faceH - 48, Math.round(rawY)));
+            for (const step of [37, 165, 293]) {
+              if (faceW - step > Math.max(37, backInsetFromBack)) {
+                addHole(
+                  'slide-pilot',
+                  'inner',
+                  mapX(faceW - step),
+                  slideY,
+                  5,
+                  11,
+                  `Slide D${dIdx + 1} pilot`
+                );
+              }
+            }
+          });
         }
 
-        // Back-panel groove channel
+        // Back-panel groove or rebate channel
         if (backMode === 'groove') {
+          const gx = isRightSide ? faceW - grooveOffset - backT : grooveOffset;
           grooves.push({
             id: `${p.id}-grv`,
             face: 'inner',
-            x: grooveOffset,
+            x: Math.max(0, gx),
             y: 0,
             w: backT,
             h: faceH,
             depth: grooveDepth,
             note: `Back groove ${backT}x${grooveDepth}mm`,
+          });
+        } else if (backMode === 'rebate' && rebateDepth > 0) {
+          const gx = isRightSide ? faceW - backT : 0;
+          grooves.push({
+            id: `${p.id}-reb`,
+            face: 'inner',
+            x: Math.max(0, gx),
+            y: 0,
+            w: backT,
+            h: faceH,
+            depth: rebateDepth,
+            note: `Back rebate ${backT}x${rebateDepth}mm`,
           });
         }
       } else if (p.role === 'door') {
@@ -209,16 +249,18 @@ export function generatePanelMachining(
           addHole('hinge-cup', 'inner', cupX, cy, 35, 12, 'Hinge cup Ø35');
         }
       } else if (p.role === 'bottom' || p.role === 'top' || p.role === 'rail') {
-        // Cam locks on bottom/top underside or confirmat end bores
-        const camOffset = 34;
-        const ys = faceH > 200 ? [37, faceH - 37] : [faceH / 2];
-        for (const jy of ys) {
-          if (joinery === 'minifix') {
-            addHole('minifix-cam', 'inner', camOffset, jy, 15, 13, 'Minifix cam L');
-            addHole('minifix-cam', 'inner', faceW - camOffset, jy, 15, 13, 'Minifix cam R');
-          } else {
-            addHole('dowel', 'inner', camOffset, jy, 8, 12, 'Joint mark L');
-            addHole('dowel', 'inner', faceW - camOffset, jy, 8, 12, 'Joint mark R');
+        // Only emit face holes for minifix cams or dowels (never bogus Ø8 holes for confirmat/screw)
+        if (joinery === 'minifix' || joinery === 'dowel') {
+          const camOffset = 34;
+          const ys = faceH > 200 ? [37, faceH - 37] : [faceH / 2];
+          for (const jy of ys) {
+            if (joinery === 'minifix') {
+              addHole('minifix-cam', 'inner', camOffset, jy, 15, 13, 'Minifix cam L');
+              addHole('minifix-cam', 'inner', faceW - camOffset, jy, 15, 13, 'Minifix cam R');
+            } else {
+              addHole('dowel', 'inner', camOffset, jy, 8, 12, 'Dowel 8mm L');
+              addHole('dowel', 'inner', faceW - camOffset, jy, 8, 12, 'Dowel 8mm R');
+            }
           }
         }
         if (backMode === 'groove' && p.role !== 'rail') {
@@ -231,6 +273,17 @@ export function generatePanelMachining(
             h: backT,
             depth: grooveDepth,
             note: `Back groove ${backT}x${grooveDepth}mm`,
+          });
+        } else if (backMode === 'rebate' && rebateDepth > 0 && p.role !== 'rail') {
+          grooves.push({
+            id: `${p.id}-reb`,
+            face: 'inner',
+            x: 0,
+            y: 0,
+            w: faceW,
+            h: backT,
+            depth: rebateDepth,
+            note: `Back rebate ${backT}x${rebateDepth}mm`,
           });
         }
       }

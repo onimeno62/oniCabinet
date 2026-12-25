@@ -357,6 +357,15 @@ export interface ProjectSettings {
   roundingStep: Mm;
 }
 
+export type ProductionStage =
+  | 'design'
+  | 'cut'
+  | 'edge'
+  | 'cnc'
+  | 'assembly'
+  | 'ready'
+  | 'installed';
+
 export interface Project {
   schemaVersion: number;
   id: ID;
@@ -369,6 +378,8 @@ export interface Project {
   hardwareCatalog: HardwareItem[];
   profiles: ConstructionProfile[];
   templates: UnitTemplate[];
+  customUnits?: unknown[];
+  productionStatuses?: Record<ID, ProductionStage>;
   priceList: PriceList;
   settings: ProjectSettings;
   shopProfile?: ShopProfile;

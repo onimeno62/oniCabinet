@@ -75,6 +75,8 @@ interface BottomDrawerProps {
   onSaveOffcut: (offcut: ReusableOffcut) => void;
   onAddManualOffcut: (materialId: string, w: number, h: number, note?: string) => void;
   onConsumeUsedOffcuts: () => void;
+  onConfirmOffcut?: (id: string) => void;
+  activeProjectId?: string;
   onRemoveOffcut: (id: string) => void;
   onClearOffcuts: () => void;
   onUpsertPartOverride: (unitId: string, override: PartOverride) => void;
@@ -121,6 +123,8 @@ export function BottomDrawer({
   onSaveOffcut,
   onAddManualOffcut,
   onConsumeUsedOffcuts,
+  onConfirmOffcut,
+  activeProjectId,
   onRemoveOffcut,
   onClearOffcuts,
   onUpsertPartOverride,
@@ -1314,6 +1318,8 @@ export function BottomDrawer({
                     <div className="flex max-h-[38px] flex-wrap gap-1 overflow-auto">
                       {savedOffcuts.map((o) => {
                         const isUsed = nesting.usedOffcutIds.includes(o.id);
+                        const pendingSameProject =
+                          Boolean(activeProjectId && o.sourceProjectId === activeProjectId && !o.confirmedCut);
                         return (
                           <span
                             key={o.id}
@@ -1321,12 +1327,29 @@ export function BottomDrawer({
                             style={
                               isUsed
                                 ? { borderColor: 'var(--status-success)', backgroundColor: 'var(--status-success-bg)', color: 'var(--status-success)' }
-                                : { borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' }
+                                : pendingSameProject
+                                  ? { borderColor: 'var(--status-warning)', backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
+                                  : { borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' }
+                            }
+                            title={
+                              pendingSameProject
+                                ? 'از همین پروژه ذخیره شده — تا تأیید برش استفاده نمی‌شود'
+                                : undefined
                             }
                           >
                             <span className="font-mono-tech" dir="ltr">
-                              {isUsed ? '✓ ' : ''}{Math.round(o.w)}×{Math.round(o.h)}
+                              {isUsed ? '✓ ' : pendingSameProject ? '⏳ ' : ''}{Math.round(o.w)}×{Math.round(o.h)}
                             </span>
+                            {pendingSameProject && onConfirmOffcut && (
+                              <button
+                                type="button"
+                                onClick={() => onConfirmOffcut(o.id)}
+                                className="rounded bg-black/10 px-1 text-[9px] font-medium hover:bg-black/20"
+                                title="تأیید برش و آزادسازی برای مصرف"
+                              >
+                                تأیید
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onRemoveOffcut(o.id)}
@@ -1487,7 +1510,9 @@ export function BottomDrawer({
                     style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-panel)' }}
                   >
                     <div className="mb-1.5 text-[10px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      {locale === 'fa' ? 'تفکیک بر اساس فضاهای پروژه (برآورد مجزا)' : 'Per-Space Breakdown'}
+                      {locale === 'fa'
+                        ? 'تفکیک فضاها (تخمینی بر اساس ضریب پرت — جمع کل از چیدمان برش می‌آید)'
+                        : 'Per-Space Estimate (waste-% basis; grand total uses sheet nesting)'}
                     </div>
                     <table className="w-full border-collapse text-[10px]">
                       <thead>
@@ -1525,7 +1550,23 @@ export function BottomDrawer({
           )}
 
           {activeTab === 'drilling' && (
-            <div className="flex h-full min-h-0 flex-col gap-2 p-2.5 sm:flex-row">
+            <div className="flex h-full min-h-0 flex-col gap-1.5 p-2.5">
+              <div
+                className="flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium"
+                style={{
+                  backgroundColor: 'var(--status-warning-bg)',
+                  borderColor: 'var(--status-warning)',
+                  color: 'var(--status-warning)',
+                }}
+              >
+                <AlertTriangle size={12} />
+                <span>
+                  {locale === 'fa'
+                    ? 'آزمایشی: قبل از ارسال نقشه سوراخ‌کاری یا DXF به دستگاه CNC، حتماً مختصات و آینه‌شدن بدنه‌ها را دستی بررسی کنید.'
+                    : 'Experimental: Always verify drilling coordinates and mirroring manually before running CNC.'}
+                </span>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col gap-2 sm:flex-row">
               {/* Left panel selector */}
               <div
                 className="flex w-full shrink-0 flex-col gap-1.5 rounded-[4px] border p-2 sm:w-56"
@@ -1712,6 +1753,7 @@ export function BottomDrawer({
                     </div>
                   </div>
                 )}
+              </div>
               </div>
             </div>
           )}

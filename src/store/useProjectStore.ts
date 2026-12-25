@@ -42,6 +42,7 @@ import {
   type Part,
   type PartOverride,
   type Placement,
+  type ProductionStage,
   type Project,
   type ReusableOffcut,
   type Room,
@@ -65,6 +66,8 @@ const MAX_HISTORY = 40;
 
 export interface SavedOffcut extends ReusableOffcut {
   savedAt: string;
+  sourceProjectId?: string;
+  confirmedCut?: boolean;
 }
 
 export type ReportScope = 'room' | 'project';
@@ -114,11 +117,12 @@ function safeReadJson<T>(key: string): T | null {
   }
 }
 
-function safeWriteJson(key: string, value: unknown): void {
+function safeWriteJson(key: string, value: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // storage quota fallback
+    return false;
   }
 }
 
@@ -312,14 +316,23 @@ export function useProjectStore() {
     () => bootstrapRef.current!.project.rooms[0]?.id ?? ''
   );
   const [reportScope, setReportScope] = useState<ReportScope>('room');
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [importWarning, setImportWarning] = useState<string | null>(null);
   const prevPartSigRef = useRef<Map<string, string>>(new Map());
 
   // Persist active project to library storage + legacy key (debounced)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      safeWriteJson(`${PROJECT_DATA_PREFIX}${project.id}`, project);
-      safeWriteJson(LEGACY_STORAGE_KEY, project);
-      safeWriteJson(ACTIVE_PROJECT_KEY, project.id);
+      const ok1 = safeWriteJson(`${PROJECT_DATA_PREFIX}${project.id}`, project);
+      const ok2 = safeWriteJson(LEGACY_STORAGE_KEY, project);
+      const ok3 = safeWriteJson(ACTIVE_PROJECT_KEY, project.id);
+      if (!ok1 || !ok2 || !ok3) {
+        setStorageError(
+          'حافظه مرورگر پر شده یا اجازه ذخیره‌سازی ندارد؛ تغییرات شما ذخیره خودکار نشد! لطفاً بلافاصله خروجی فایل .onicab بگیرید.'
+        );
+      } else {
+        setStorageError(null);
+      }
 
       setProjectsIndex((prev) => {
         const entry = toIndexEntry(project);
@@ -333,11 +346,15 @@ export function useProjectStore() {
   }, [project]);
 
   useEffect(() => {
-    safeWriteJson(OFFCUTS_KEY, savedOffcuts);
+    if (!safeWriteJson(OFFCUTS_KEY, savedOffcuts)) {
+      setStorageError('ذخیره انبار تیکه‌ورق با خطا مواجه شد (حافظه مرورگر پر است).');
+    }
   }, [savedOffcuts]);
 
   useEffect(() => {
-    safeWriteJson(CUSTOM_UNITS_KEY, customUnits);
+    if (!safeWriteJson(CUSTOM_UNITS_KEY, customUnits)) {
+      setStorageError('ذخیره یونیت‌های سفارشی با خطا مواجه شد (حافظه مرورگر پر است).');
+    }
   }, [customUnits]);
 
   // Keep snapshots loaded in sync with active project id
@@ -413,6 +430,7 @@ export function useProjectStore() {
     const allWarnings: Warning[] = [];
     const partsByPlacement = new Map<string, Part[]>();
     const hardwareByPlacement = new Map<string, HardwareLine[]>();
+    const profilesByUnit = new Map<string, ConstructionProfile>();
     const unitToRoomId = new Map<string, string>();
     const roomBreakdown: RoomBreakdownRow[] = [];
 
@@ -429,7 +447,23 @@ export function useProjectStore() {
         unitToRoomId.set(pl.unit.id, r.id);
         const tpl = tplMap.get(pl.unit.templateId);
         const prof = profMap.get(pl.unit.profileId) ?? defaultProfile;
-        if (!tpl || !prof) continue;
+        if (!tpl || !prof) {
+          if (!tpl) {
+            rWarnings.push({
+              id: `${pl.id}-missing-tpl`,
+              severity: 'error',
+              code: 'MISSING_TEMPLATE',
+              unitId: pl.unit.id,
+              unitCode: pl.unit.code,
+              message: {
+                fa: `قالب یونیت «${pl.unit.code}» (${pl.unit.templateId}) یافت نشد — این یونیت در لیست برش محاسبه نشده است.`,
+                en: `Template "${pl.unit.templateId}" for unit ${pl.unit.code} is missing.`,
+              },
+            });
+          }
+          continue;
+        }
+        profilesByUnit.set(pl.unit.id, prof);
 
         const res = generate(pl.unit, tpl, prof, catalogs);
         rParts.push(...res.parts);
@@ -490,12 +524,17 @@ export function useProjectStore() {
       project.hardwareCatalog,
       project.priceList.hardware
     );
+    const eligibleOffcuts = useSavedOffcuts
+      ? savedOffcuts.filter(
+          (o) => !(o.sourceProjectId === project.id && !o.confirmedCut)
+        )
+      : [];
     const nesting = runGuillotineNesting(
       allParts,
       project.materials,
       defaultProfile,
       nestingStrategy,
-      useSavedOffcuts ? savedOffcuts : []
+      eligibleOffcuts
     );
     const cost = calculateCost(
       allParts,
@@ -508,7 +547,9 @@ export function useProjectStore() {
       nesting.sheetsByMaterial
     );
 
-    const machiningMaps = defaultProfile ? generatePanelMachining(allParts, defaultProfile) : [];
+    const machiningMaps = defaultProfile
+      ? generatePanelMachining(allParts, defaultProfile, profilesByUnit)
+      : [];
     const mergedCountertops = computeMergedCountertops(room, project.templates, partsByPlacement, 3660);
     const ergonomics = analyzeRoomErgonomics(room, project.templates);
 
@@ -594,14 +635,131 @@ export function useProjectStore() {
   const createAndSwitchProject = newProject;
 
   const loadProject = useCallback(
-    (proj: Project) => {
+    (proj: Project, bundleExtras?: { offcuts?: unknown[]; historySnapshots?: unknown[] }) => {
+      // Avoid overwriting an existing project when importing a duplicate project id
+      const existsInLibrary = projectsIndex.some((e) => e.id === proj.id);
+      const nextId =
+        !proj.id || existsInLibrary
+          ? `proj-imp-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+          : proj.id;
+
+      // Restore bundled custom slot units (if present) and ensure their compiled templates exist
+      const importedCustomUnits = Array.isArray(proj.customUnits)
+        ? (proj.customUnits as CustomSlotUnitDef[])
+        : [];
+      const nextTemplates = [...proj.templates];
+      const existingTplIds = new Set(nextTemplates.map((t) => t.id));
+      for (const def of importedCustomUnits) {
+        if (def && typeof def === 'object' && 'id' in def && !existingTplIds.has(def.id)) {
+          try {
+            nextTemplates.push(compileSlotUnitToTemplate(def));
+            existingTplIds.add(def.id);
+          } catch {
+            // skip malformed custom unit def
+          }
+        }
+      }
+      if (importedCustomUnits.length > 0) {
+        setCustomUnits((prev) => {
+          const seen = new Set(prev.map((u) => u.id));
+          const merged = [...prev];
+          for (const def of importedCustomUnits) {
+            if (def && typeof def === 'object' && 'id' in def && !seen.has(def.id)) {
+              merged.push(def);
+              seen.add(def.id);
+            }
+          }
+          return merged;
+        });
+      }
+
+      // Restore bundled offcuts without duplicating existing records
+      let restoredOffcutsCount = 0;
+      if (bundleExtras?.offcuts && bundleExtras.offcuts.length > 0) {
+        const validOffcuts = bundleExtras.offcuts.filter((o): o is SavedOffcut => {
+          if (!o || typeof o !== 'object') return false;
+          const rec = o as Record<string, unknown>;
+          return (
+            typeof rec.id === 'string' &&
+            typeof rec.materialId === 'string' &&
+            typeof rec.length === 'number' &&
+            typeof rec.width === 'number' &&
+            rec.length > 0 &&
+            rec.width > 0
+          );
+        });
+        if (validOffcuts.length > 0) {
+          setSavedOffcuts((prev) => {
+            const seen = new Set(prev.map((o) => o.id));
+            const next = [...prev];
+            for (const item of validOffcuts) {
+              if (!seen.has(item.id)) {
+                next.push({
+                  ...item,
+                  sourceProjectId: item.sourceProjectId === proj.id ? nextId : item.sourceProjectId,
+                });
+                seen.add(item.id);
+                restoredOffcutsCount++;
+              }
+            }
+            return next;
+          });
+        }
+      }
+
+      // Persist bundled history snapshots so switching to nextId loads them immediately
+      let restoredSnapsCount = 0;
+      if (bundleExtras?.historySnapshots && bundleExtras.historySnapshots.length > 0) {
+        const validSnaps = bundleExtras.historySnapshots.filter((s): s is ProjectSnapshot => {
+          if (!s || typeof s !== 'object') return false;
+          const rec = s as Record<string, unknown>;
+          return typeof rec.id === 'string' && typeof rec.label === 'string' && isValidProject(rec.project);
+        });
+        if (validSnaps.length > 0) {
+          safeWriteJson(`${SNAPSHOTS_PREFIX}${nextId}`, validSnaps);
+          restoredSnapsCount = validSnaps.length;
+        }
+      }
+
+      // Warn if any placement references an unknown templateId
+      const missingTplCodes: string[] = [];
+      for (const r of proj.rooms) {
+        for (const pl of r.placements ?? []) {
+          if (!existingTplIds.has(pl.unit.templateId)) {
+            missingTplCodes.push(`${pl.unit.code} (${pl.unit.templateId})`);
+          }
+        }
+      }
+      const notes: string[] = [];
+      if (missingTplCodes.length > 0) {
+        notes.push(
+          `هشدار: قالب برخی یونیت‌ها در فایل واردشده یافت نشد و در برش لحاظ نمی‌شوند: ${missingTplCodes.join('، ')}`
+        );
+      }
+      if (existsInLibrary) {
+        notes.push('یک پروژه با همین شناسه وجود داشت؛ نسخه واردشده با شناسه جدید ذخیره شد.');
+      }
+      if (restoredOffcutsCount > 0 || restoredSnapsCount > 0 || importedCustomUnits.length > 0) {
+        const parts: string[] = [];
+        if (importedCustomUnits.length > 0) parts.push(`${importedCustomUnits.length} یونیت سفارشی`);
+        if (restoredOffcutsCount > 0) parts.push(`${restoredOffcutsCount} تیکه‌ورق`);
+        if (restoredSnapsCount > 0) parts.push(`${restoredSnapsCount} نسخه تاریخچه`);
+        if (parts.length > 0 && missingTplCodes.length === 0) {
+          notes.push(`بسته کامل بازیابی شد: ${parts.join('، ')}.`);
+        }
+      }
+      setImportWarning(notes.length > 0 ? notes.join(' | ') : null);
+
       const cloned: Project = {
         ...proj,
-        id: proj.id || `proj-${Date.now()}`,
+        id: nextId,
+        templates: nextTemplates,
+        shopProfile: proj.shopProfile,
+        productionStatuses: proj.productionStatuses,
       };
       activateProjectObject(cloned);
     },
-    [activateProjectObject]
+    [activateProjectObject, projectsIndex]
   );
 
   const switchProject = useCallback(
@@ -1666,12 +1824,29 @@ export function useProjectStore() {
     [commit]
   );
 
-  const saveOffcut = useCallback((offcut: ReusableOffcut) => {
-    setSavedOffcuts((prev) => {
-      const id = `${offcut.materialId}-${Math.round(offcut.w)}x${Math.round(offcut.h)}-${offcut.sheetIndex}`;
-      if (prev.some((o) => o.id === id)) return prev;
-      return [{ ...offcut, id, savedAt: new Date().toISOString() }, ...prev];
-    });
+  const saveOffcut = useCallback(
+    (offcut: ReusableOffcut) => {
+      setSavedOffcuts((prev) => {
+        const uid = `${offcut.materialId}-${Math.round(offcut.w)}x${Math.round(offcut.h)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+        return [
+          {
+            ...offcut,
+            id: uid,
+            sourceProjectId: project.id,
+            confirmedCut: false,
+            savedAt: new Date().toISOString(),
+          },
+          ...prev,
+        ];
+      });
+    },
+    [project.id]
+  );
+
+  const confirmOffcut = useCallback((id: string) => {
+    setSavedOffcuts((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, confirmedCut: true } : o))
+    );
   }, []);
 
   const addManualOffcut = useCallback(
@@ -1680,7 +1855,7 @@ export function useProjectStore() {
       if (!mat) return;
       const rw = Math.round(Math.max(120, Math.min(mat.sheetLength, w)));
       const rh = Math.round(Math.max(120, Math.min(mat.sheetWidth, h)));
-      const id = `man-${materialId}-${rw}x${rh}-${Date.now().toString(36).slice(-4)}`;
+      const id = `man-${materialId}-${rw}x${rh}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const entry: SavedOffcut = {
         id,
         materialId,
@@ -1690,6 +1865,7 @@ export function useProjectStore() {
         h: rh,
         areaM2: Math.round(((rw * rh) / 1_000_000) * 100) / 100,
         note: note?.trim() || undefined,
+        confirmedCut: true,
         savedAt: new Date().toISOString(),
       };
       setSavedOffcuts((prev) => [entry, ...prev]);
@@ -1710,6 +1886,33 @@ export function useProjectStore() {
   const clearOffcuts = useCallback(() => {
     setSavedOffcuts([]);
   }, []);
+
+  const setUnitProductionStage = useCallback(
+    (placementId: string, stage: ProductionStage) => {
+      commit((p) => ({
+        ...p,
+        productionStatuses: {
+          ...(p.productionStatuses ?? {}),
+          [placementId]: stage,
+        },
+      }));
+    },
+    [commit]
+  );
+
+  const bulkSetProductionStage = useCallback(
+    (placementIds: string[], stage: ProductionStage) => {
+      if (placementIds.length === 0) return;
+      commit((p) => {
+        const nextStatuses = { ...(p.productionStatuses ?? {}) };
+        for (const id of placementIds) {
+          nextStatuses[id] = stage;
+        }
+        return { ...p, productionStatuses: nextStatuses };
+      });
+    },
+    [commit]
+  );
 
   return {
     project,
@@ -1735,10 +1938,17 @@ export function useProjectStore() {
     useSavedOffcuts,
     setUseSavedOffcuts,
     saveOffcut,
+    confirmOffcut,
     addManualOffcut,
     consumeUsedOffcuts,
     removeOffcut,
     clearOffcuts,
+    storageError,
+    dismissStorageError: () => setStorageError(null),
+    importWarning,
+    dismissImportWarning: () => setImportWarning(null),
+    setUnitProductionStage,
+    bulkSetProductionStage,
     canUndo: past.length > 0,
     canRedo: future.length > 0,
     undo,
